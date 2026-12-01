@@ -1,0 +1,25 @@
+{
+  "name": "ebuzima-dhis2-sync",
+  "version": "1.0.0",
+  "description": "Send aggregate data from ERPNext Healthcare to DHIS2",
+  "license": "BSD-3-Clause",
+  "private": true,
+  "scripts": {
+    "start": "d2-app-scripts start",
+    "build": "d2-app-scripts build",
+    "deploy": "d2-app-scripts deploy",
+    "build:runner": "esbuild runner/sync-runner.mjs --bundle --platform=node --format=esm --outfile=runner/dist/sync-runner.mjs",
+    "test:unit": "node test/unit.mjs && node test/advanced.mjs && node test/existing.mjs"
+  },
+  "devDependencies": {
+    "@dhis2/cli-app-scripts": "^12.0.0",
+    "esbuild": "^0.24.0"
+  },
+  "dependencies": {
+    "@dhis2/app-runtime": "^3.11.0",
+    "@dhis2/ui": "^9.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "author": "HISP Rwanda"
+}

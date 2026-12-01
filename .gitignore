@@ -1,0 +1,6 @@
+node_modules/
+build/
+.d2/
+runner/dist/
+*.zip
+.env
