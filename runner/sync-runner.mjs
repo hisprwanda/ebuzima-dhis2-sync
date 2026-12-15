@@ -22,6 +22,7 @@
 //                        app was configured with a relative proxy path)
 import { cronMatches, nextRuns, validateCron } from '../src/lib/cron.mjs'
 import { getErpStats, resetErpStats } from '../src/lib/erpnext.mjs'
+import { makeCreds, isCH } from '../src/lib/source.mjs'
 import { addEntry, makeEntry } from '../src/lib/history.mjs'
 import { configureLimits } from '../src/lib/limits.mjs'
 import { dateRangeToPeriods, resolvePeriods, SUPPORTED_TYPES } from '../src/lib/periods.mjs'
@@ -39,7 +40,12 @@ const log = (...m) => console.log(new Date().toISOString(), ...m)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const DHIS2_URL = (process.env.DHIS2_URL || '').replace(/\/$/, '')
-const creds = { apiKey: process.env.ERP_API_KEY, apiSecret: process.env.ERP_API_SECRET }
+const stored = {
+    apiKey: process.env.ERP_API_KEY,
+    apiSecret: process.env.ERP_API_SECRET,
+    chUser: process.env.CH_USER,
+    chPassword: process.env.CH_PASSWORD,
+}
 
 function dhisHeaders() {
     const h = { Accept: 'application/json', 'Content-Type': 'application/json' }
@@ -142,8 +148,8 @@ async function runOne(config, ds, customRange) {
         )
         resetErpStats()
         const run = await runDataset({
-            baseUrl: process.env.ERP_URL || config.baseUrl,
-            creds,
+            baseUrl: (isCH(config) ? process.env.CH_URL : process.env.ERP_URL) || config.baseUrl,
+            creds: makeCreds(config, stored),
             dsConfig: ds,
             meta,
             ranges,

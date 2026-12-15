@@ -1,3 +1,4 @@
+import { isExtended } from './advanced.mjs'
 import { toCsv } from './csv.mjs'
 
 export const FACILITY_COLUMNS = ['company', 'orgunit_uid', 'orgunit_code', 'orgunit_name']
@@ -45,7 +46,7 @@ export function indicatorsCsv(ds, meta) {
     return toCsv(
         INDICATOR_COLUMNS,
         ds.mappings
-            .filter((m) => m.source !== 'report' && m.source !== 'calc' && !m.breakdown?.by) // CSV covers plain doctype mappings; use the JSON export for reports, calculations and splits
+            .filter((m) => m.source !== 'report' && m.source !== 'calc' && !m.breakdown?.by && !isExtended(m) && m.aggregation !== 'stock') // CSV covers plain doctype mappings; use the JSON export for reports, calculations, splits, several forms, linked records and stock
             .map((m) => {
             const de = des.get(m.dataElement) || {}
             const coc = (de.cocs || []).find((c) => c.id === m.categoryOptionCombo) || {}

@@ -169,7 +169,7 @@ field.
 ```
 yarn install
 yarn start         # dev server against your DHIS2 instance
-yarn build         # build/bundle/ebuzima-dhis2-sync-1.0.0.zip  <- upload this in App Management
+yarn build         # build/bundle/ebuzima-dhis2-sync-2.0.0.zip  <- upload this in App Management
 yarn build:runner  # runner/dist/sync-runner.mjs
 yarn test:unit
 ```
@@ -247,3 +247,85 @@ The “same account” is the one the app runs as (the logged-in user) or, for t
 token. Values sent from the app by one person and by the runner as another account therefore count as
 “entered by someone else” for each other; use “Overwrite” for such a data set if both should update.
 Kept values are counted on the Sync status tab (“existing kept”).
+
+## Diagnoses across several forms, linked records, results and stock
+
+For indicators that one form cannot answer (Malaria, and any other diagnosis). All of this runs in the
+record-reading engine, so these mappings are slower than a plain count; each period reads the records it needs.
+
+- **Diagnosis table.** Set *Child table doctype* to the table that really holds diagnoses (in eBuzima:
+  `Selected Diagnosis`, not `Patient Encounter Diagnosis`). If it is a separate doctype rather than a child table,
+  give the *link field* that points to the record. *Diagnosis lookup → find the diagnosis rows first* reads the (few)
+  diagnosis rows of the period before the (many) visits; rows are found by their creation date with 3 days of margin
+  (`childWindowDays` in the JSON export changes that), so a diagnosis added more than 3 days after the visit is missed.
+- **Several forms, one indicator.** *Add a form counted in the same indicator* adds Outpatient Consultation,
+  Patient Encounter, Inpatient, Antenatal, Maternity ... Each form has its own date, diagnosis conditions and filters;
+  records are added together, patients are de-duplicated across forms for *distinct*, *new* and *repeat*.
+- **Linked records.** *Must have* / *Must NOT have* a record of the same patient dated within N days before and/or
+  after the visit: a positive test within 3 days (3 before, 3 after), a delivery in the previous 42 days (42 before,
+  0 after). A linked form that is a child table with no patient of its own (Rapid Test rows) names its *Parent form*;
+  patient, company and date are then read from the parent.
+- **Free-text results.** *Result field* and *class* keep only results that classify as, e.g., `positive`. Text is
+  normalised (markup, accents, case) and matched against ordered regular-expression rules, first match wins. The
+  built-in rules are a small generic set; add your site's own spellings. The **Test** box lists the results no rule
+  recognised, they are never guessed.
+- **Age on the visit date.** A split by age group from the patient record can measure age on each visit
+  (*Age is measured on → date of each visit*) instead of the last day of the period.
+- **Stock.** Aggregation *Stock*: closing / opening balance, received, issued, or stock-out days of the items matching
+  a pattern, from the Stock Ledger Entry of each facility's company. Stock-out days are days on which the end-of-day
+  balance is zero or below, for a facility that has had stock of those items.
+
+The eBuzima templates are marked *(check fields)*: field and form names are assumptions to confirm on your site
+(the Test box shows what was read per form). For very large sites (hundreds of thousands of visits a month) computing
+these in the database and sending the results is still the faster route.
+
+## ERPNext compatibility
+
+Written against the standard REST API (`frappe.client.get_list`, `get_count`, `frappe.desk.form.load.getdoctype`,
+`frappe.utils.change_log.get_versions`), which is the same in Frappe 14 and 15. Tested against a simulated server only;
+with ERPNext 14.67 / Healthcare 14.0 / Frappe 14.74 the Healthcare doctypes are the standard v14 ones, and eBuzima's
+custom forms are read by the field names you configure. If a server refuses a grouped query (`group_by` / `sum()`),
+the app falls back to one query per facility (counts), or to reading the rows and adding them up itself (earlier
+records for new/repeat cases, stock ledger sums), which is slower but gives the same numbers.
+
+## Reading from a ClickHouse replica (version 2)
+
+Version 2 can read the health data from a **ClickHouse replica** of ERPNext / eBuzima instead of the ERPNext API. Choose
+*Data source → ClickHouse replica* on the Connection tab. Everything else (mappings, facilities, breakdowns, several forms,
+linked records, stock, DHIS2 sending, schedules) works the same. Existing installations keep reading from ERPNext until you switch.
+
+**How it connects.** The app sends read-only `SELECT` queries to ClickHouse's HTTP interface (port 8123, or 8443 with TLS)
+with HTTP Basic authentication (the user name and password). The user name and password are kept in this browser only, never
+in DHIS2 or in exports. Scheduled runs read `CH_USER` and `CH_PASSWORD` from the environment (and `CH_URL` if the app uses a
+relative proxy URL).
+
+**Settings.** *Database* (where the replicated tables are), *Table prefix* (`tab`, so the Patient Encounter form is the table
+`` `tabPatient Encounter` ``), *Read with FINAL* (used only for tables whose engine merges rows, such as ReplacingMergeTree, so
+superseded versions are not counted), *Leave out cancelled documents* (`docstatus = 2`) and an optional *deleted-rows column*
+(rows where it is not 0 are left out).
+
+**What you need on the ClickHouse side**
+
+1. **A dedicated read-only user** limited to the replica database, ideally with quotas, for example:
+   ```sql
+   CREATE USER sync_reader IDENTIFIED WITH sha256_password BY '...' HOST IP '10.0.0.0/8' SETTINGS readonly = 1;
+   GRANT SELECT ON ebuzima.* TO sync_reader;
+   GRANT SELECT ON system.columns, system.tables TO sync_reader;
+   ```
+   The app sends no query settings, so a `readonly = 1` user works. It reads `system.columns` and `system.tables` to list forms and fields.
+2. **HTTPS.** A DHIS2 page served over HTTPS cannot call a plain-HTTP ClickHouse (browsers block mixed content). Use port 8443 with a
+   certificate, or put a reverse proxy in front.
+3. **CORS**, because the browser calls ClickHouse from the DHIS2 address. Either let a reverse proxy add the headers
+   (`Access-Control-Allow-Origin: https://your-dhis2`, `Access-Control-Allow-Headers: authorization, content-type`,
+   `Access-Control-Allow-Methods: POST, OPTIONS`, and answer the `OPTIONS` pre-flight), or in ClickHouse's `config.xml` define
+   `http_options_response` with those headers. The scheduled runner does not need CORS.
+
+**Differences from ERPNext to be aware of**
+
+- Report mappings are not available (they are ERPNext's own feature); use doctype mappings, which cover counts, sums, distinct counts,
+  several forms, linked records and stock.
+- Forms and fields are read from the ClickHouse table definitions, so field *types* are inferred from the column types
+  (Date, DateTime, number, text) and company, patient, item links are recognised by their column names.
+- Text comparison in ClickHouse is case-sensitive (`=` on `Malaria` does not match `malaria`); the *contains* operator is not.
+- Date-only bounds on a DateTime column cover the whole last day, as in ERPNext.
+- Free-text values are escaped, and field and table names are checked, before they go into a query.

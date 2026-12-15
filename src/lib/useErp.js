@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import { getDoctypeFields, listCompanies } from './erpnext.mjs'
 
-export const erpReady = (baseUrl, creds) => !!(baseUrl && creds?.apiKey && creds?.apiSecret)
+import { sourceReady } from './source.mjs'
+
+export const erpReady = sourceReady
+const credKey = (c) => [c?.apiKey, c?.apiSecret, c?.user, c?.password, c?.database, c?.prefix, c?.final, c?.excludeCancelled, c?.deletedColumn].join('|')
 
 // ERPNext companies (for the company pickers and tests).
 export function useCompanies(baseUrl, creds) {
@@ -18,7 +21,7 @@ export function useCompanies(baseUrl, creds) {
         return () => {
             alive = false
         }
-    }, [baseUrl, creds?.apiKey, creds?.apiSecret])
+    }, [baseUrl, credKey(creds)])
     return state
 }
 
@@ -32,7 +35,7 @@ export function useDoctypeFields(baseUrl, creds, doctype) {
             setState({ fields: null, error: null, loading: false })
             return undefined
         }
-        const key = `${baseUrl}|${doctype}`
+        const key = `${baseUrl}|${creds?.database || ''}|${creds?.prefix ?? ''}|${doctype}`
         if (fieldCache.has(key)) {
             setState({ fields: fieldCache.get(key), error: null, loading: false })
             return undefined
@@ -48,6 +51,6 @@ export function useDoctypeFields(baseUrl, creds, doctype) {
         return () => {
             alive = false
         }
-    }, [baseUrl, creds?.apiKey, creds?.apiSecret, doctype])
+    }, [baseUrl, credKey(creds), doctype])
     return state
 }

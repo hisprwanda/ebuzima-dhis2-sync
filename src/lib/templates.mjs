@@ -419,3 +419,106 @@ export const TEMPLATES = [
         filters: '[["docstatus","=",1]]',
     },
 ]
+
+// ---- eBuzima style: diagnoses are recorded in Selected Diagnosis, across several forms --------------
+// Field names are guesses from the eBuzima set-up: open each one, check the form, diagnosis and result
+// fields against your site (the "Test" box shows what was read) and fill in the blanks.
+const DX = (pattern) => JSON.stringify([['diagnosis', 'like', `%${pattern}%`]])
+export const diagnosisTemplate = (label, pattern) => ({
+    name: `${label} · Cases, all forms (check fields)`,
+    doctype: 'Outpatient Consultation',
+    dateField: 'consultation_date',
+    companyField: 'company',
+    aggregation: 'count',
+    filters: '[["docstatus","<",2]]',
+    childDoctype: 'Selected Diagnosis',
+    childFilters: DX(pattern),
+    childMode: 'child-first',
+    entityField: 'patient',
+    sources: [
+        {
+            name: 'Patient Encounter',
+            doctype: 'Patient Encounter',
+            dateField: 'encounter_date',
+            filters: '[["docstatus","<",2]]',
+            childDoctype: 'Selected Diagnosis',
+            childFilters: DX(pattern),
+            childMode: 'child-first',
+        },
+        // add the Inpatient, Antenatal and Maternity forms with "Add a form counted in the same indicator"
+    ],
+})
+const EBUZIMA = [
+    diagnosisTemplate('Malaria', 'Malaria'),
+    {
+        ...diagnosisTemplate('Malaria', 'Malaria'),
+        name: 'Malaria · Confirmed cases: positive test within 3 days (check fields)',
+        links: [
+            {
+                type: 'requires',
+                name: 'Positive malaria test',
+                doctype: 'Rapid Test',
+                parentDoctype: '', // the form that holds the rapid test rows
+                dateField: '',
+                entityField: 'patient',
+                resultField: 'result',
+                resultClass: 'positive',
+                beforeDays: 3,
+                afterDays: 3,
+            },
+        ],
+    },
+    {
+        ...diagnosisTemplate('Malaria', 'Malaria'),
+        name: 'Malaria · Cases under 5, age on the visit date (check fields)',
+        breakdown: {
+            by: 'age',
+            source: 'patient',
+            patientDoctype: 'Patient',
+            dobField: 'dob',
+            buckets: [
+                { min: 0, max: 4, categoryOptionCombo: '' },
+                { min: 5, max: '', categoryOptionCombo: '' },
+            ],
+        },
+        ageAt: 'record',
+    },
+    {
+        name: 'Postpartum · Visits within 42 days of a delivery (check fields)',
+        doctype: 'Outpatient Consultation',
+        dateField: 'consultation_date',
+        companyField: 'company',
+        aggregation: 'count',
+        entityField: 'patient',
+        filters: '[["docstatus","<",2]]',
+        links: [{ type: 'requires', name: 'Delivery', doctype: '', dateField: '', entityField: 'patient', beforeDays: 42, afterDays: 0 }],
+    },
+    {
+        name: 'Stock · Antimalarial closing balance (check fields)',
+        doctype: 'Stock Ledger Entry',
+        dateField: 'posting_date',
+        companyField: 'company',
+        aggregation: 'stock',
+        filters: '[["is_cancelled","=",0]]',
+        stock: { metric: 'closing', itemPattern: 'artemether|lumefantrine|coartem|^ACT' },
+    },
+    {
+        name: 'Stock · Antimalarial opening balance (check fields)',
+        doctype: 'Stock Ledger Entry',
+        dateField: 'posting_date',
+        companyField: 'company',
+        aggregation: 'stock',
+        filters: '[["is_cancelled","=",0]]',
+        stock: { metric: 'opening', itemPattern: 'artemether|lumefantrine|coartem|^ACT' },
+    },
+    {
+        name: 'Stock · Antimalarial stock-out days (check fields)',
+        doctype: 'Stock Ledger Entry',
+        dateField: 'posting_date',
+        companyField: 'company',
+        aggregation: 'stock',
+        filters: '[["is_cancelled","=",0]]',
+        stock: { metric: 'stockoutdays', itemPattern: 'artemether|lumefantrine|coartem|^ACT' },
+    },
+]
+TEMPLATES.push(...EBUZIMA)

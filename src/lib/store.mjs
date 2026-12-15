@@ -6,7 +6,7 @@ export const HISTORY_KEY = 'history'
 export const CONFIG_VERSION = 3
 
 // Where the settings live (version 3 layout), so that a big installation stays small per request:
-//   config      { version: 3, baseUrl, limits, datasets: [{ dataSetId, schedule }] }
+//   config      { version: 3, baseUrl, dataSource, ch (replica settings, no passwords), limits, datasets: [{ dataSetId, schedule }] }
 //               small; the scheduled runner reads it every minute to see what is due
 //   ds-<UID>    { dataSetId, idScheme, facilities, mappings }
 //               one entry per data set, holding the long lists
@@ -16,7 +16,7 @@ export const dsKey = (dataSetId) => `ds-${dataSetId}`
 export const isSplitConfig = (raw) => !!raw && typeof raw === 'object' && raw.version >= 3
 
 // limits: load controls (see limits.mjs); empty means the defaults.
-export const defaultConfig = { version: CONFIG_VERSION, baseUrl: '', datasets: [], limits: {} }
+export const defaultConfig = { version: CONFIG_VERSION, baseUrl: '', dataSource: 'clickhouse', ch: {}, datasets: [], limits: {} }
 
 export function newDataset(dataSetId) {
     return {
@@ -37,6 +37,9 @@ export function migrate(raw) {
         return {
             ...defaultConfig,
             ...raw,
+            // settings saved before ClickHouse was supported read from ERPNext
+            dataSource: raw.dataSource || (raw.baseUrl ? 'erpnext' : 'clickhouse'),
+            ch: raw.ch || {},
             datasets: raw.datasets.map((d) => ({
                 ...newDataset(d.dataSetId),
                 ...d,
@@ -57,7 +60,7 @@ export function migrate(raw) {
               },
           ]
         : []
-    return { ...defaultConfig, baseUrl: raw.baseUrl || '', datasets }
+    return { ...defaultConfig, dataSource: 'erpnext', baseUrl: raw.baseUrl || '', datasets }
 }
 
 // Full settings -> the small core entry and one part per data set ({ 'ds-<UID>': value }).
@@ -65,6 +68,8 @@ export function splitConfig(config) {
     const core = {
         version: CONFIG_VERSION,
         baseUrl: config.baseUrl || '',
+        dataSource: config.dataSource || 'clickhouse',
+        ch: config.ch || {},
         limits: config.limits || {},
         datasets: config.datasets.map((d) => ({ dataSetId: d.dataSetId, schedule: d.schedule })),
     }

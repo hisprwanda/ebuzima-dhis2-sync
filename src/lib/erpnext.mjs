@@ -1,5 +1,6 @@
 // Works in the browser and in Node 18+ (global fetch).
 import { getLimits } from './limits.mjs'
+import { isClickHouse, chCall, chTest } from './clickhouse.mjs'
 
 const authHeaders = (creds) => ({
     Authorization: `token ${creds.apiKey}:${creds.apiSecret}`,
@@ -82,6 +83,7 @@ async function fetchOnce(url, creds) {
 const isRetryable = (e) => RETRY_STATUS.has(e.status) || e.timeout || (e.status === undefined && e instanceof TypeError)
 
 async function callRaw(baseUrl, creds, method, params = {}) {
+    if (isClickHouse(creds)) return callClickHouse(baseUrl, creds, method, params)
     const origin = typeof window !== 'undefined' ? window.location.origin : undefined
     const url = new URL(
         `${baseUrl.replace(/\/$/, '')}/api/method/${method}`,
@@ -108,12 +110,36 @@ async function callRaw(baseUrl, creds, method, params = {}) {
     }
 }
 
+// Same throttling and retrying as ERPNext calls; the answer comes back in the ERPNext shape
+async function callClickHouse(baseUrl, creds, method, params) {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await withSlot(() => {
+                stats.requests++
+                return chCall(baseUrl, creds, method, { ...params, __timeoutMs: getLimits().erpTimeoutMs })
+            })
+        } catch (e) {
+            const { erpRetries, erpRetryBaseMs } = getLimits()
+            const transient = e.timeout || e.status === 503 || e.status === 504 || e.status === 502 || (e.status === undefined && e instanceof TypeError)
+            if (attempt >= erpRetries || !transient) {
+                if (e.timeout || (e.status === undefined && e instanceof TypeError)) {
+                    e.message = `Could not reach ClickHouse (${e.message}). Check the URL, that the server allows this site (CORS) and that it uses HTTPS.`
+                }
+                throw e
+            }
+            stats.retries++
+            await sleep(Math.min(30000, erpRetryBaseMs * 2 ** attempt) + Math.random() * 250)
+        }
+    }
+}
+
 async function callMethod(baseUrl, creds, method, params = {}) {
     const json = await callRaw(baseUrl, creds, method, params)
     return json.message
 }
 
 export async function testConnection(baseUrl, creds) {
+    if (isClickHouse(creds)) return chTest(baseUrl, creds)
     return callMethod(baseUrl, creds, 'frappe.auth.get_logged_user', {})
 }
 
@@ -136,6 +162,7 @@ export function parseVersions(message) {
 
 // Best effort: a site that hides this from the API user still counts as connected.
 export async function getVersions(baseUrl, creds) {
+    if (isClickHouse(creds)) return { frappe: '', erpnext: '', healthcare: '', clickhouse: (await chTest(baseUrl, creds)).version }
     try {
         const v = parseVersions(await callMethod(baseUrl, creds, 'frappe.utils.change_log.get_versions', {}))
         if (v.erpnext || v.frappe || v.healthcare) return v
@@ -235,11 +262,10 @@ export const isCompanyLink = (f) => f.fieldtype === 'Link' && f.options === 'Com
 
 // Doctypes you can run counts on (no child tables or single doctypes), optionally only the
 // Healthcare module. Needs read access to DocType for the API user.
-export async function searchDoctypes(baseUrl, creds, { txt = '', healthcareOnly = false } = {}) {
-    const filters = [
-        ['istable', '=', 0],
-        ['issingle', '=', 0],
-    ]
+// tables: 'no' (default) = forms only, 'only' = child tables only, 'any' = both
+export async function searchDoctypes(baseUrl, creds, { txt = '', healthcareOnly = false, tables = 'no' } = {}) {
+    const filters = [['issingle', '=', 0]]
+    if (tables !== 'any') filters.push(['istable', '=', tables === 'only' ? 1 : 0])
     if (txt) filters.push(['name', 'like', `%${txt}%`])
     if (healthcareOnly) filters.push(['module', '=', 'Healthcare'])
     const rows = await callMethod(baseUrl, creds, 'frappe.client.get_list', {

@@ -28,11 +28,12 @@ import {
     planSave,
 } from './lib/store.mjs'
 import { normalizeDataSetMeta } from './lib/sync.mjs'
+import { makeCreds, setSourceName } from './lib/source.mjs'
 import './App.css'
 
 const TABS = [
     ['connection', '1. Connection & data sets'],
-    ['explorer', '2. ERPNext explorer'],
+    ['explorer', '2. Data explorer'],
     ['mappings', '3. Mappings'],
     ['send', '4. Send data'],
     ['status', '5. Sync status'],
@@ -44,7 +45,7 @@ const App = () => {
     const engine = useDataEngine()
     const [tab, setTab] = useState('connection')
     const [config, setConfig] = useState(defaultConfig)
-    const [creds, setCreds] = useState(loadCreds())
+    const [stored, setCreds] = useState(loadCreds())
     const [exists, setExists] = useState(false)
     const [dirty, setDirty] = useState(false)
     const [saveMsg, setSaveMsg] = useState(null)
@@ -153,6 +154,8 @@ const App = () => {
         setCreds(c)
         saveCreds(c)
     }
+    setSourceName(config)
+    const creds = makeCreds(config, stored)
 
     // Read the latest history from DHIS2 (the scheduled runner writes to it too).
     const fetchHistory = useCallback(async () => {
@@ -248,6 +251,7 @@ const App = () => {
                 {tab === 'connection' && (
                     <Connection
                         {...shared}
+                        stored={stored}
                         updateCreds={updateCreds}
                         dataSets={dsList?.dataSets?.dataSets || []}
                     />

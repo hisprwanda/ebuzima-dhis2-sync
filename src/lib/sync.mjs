@@ -1,5 +1,5 @@
 // Logic shared by the browser app and the scheduled runner.
-import { calcRatio, baseName, bucketLabel, bucketsOf, expandBreakdown, hasBreakdown, isCalc, needsRows, rowsValues } from './advanced.mjs'
+import { calcRatio, baseName, extendedIssue, bucketLabel, bucketsOf, expandBreakdown, hasBreakdown, isCalc, needsRows, rowsValues } from './advanced.mjs'
 import { bumpErpStat, computeValue, groupedValues, runReport } from './erpnext.mjs'
 import { getLimits } from './limits.mjs'
 import { findBy, identifier } from './match.mjs'
@@ -59,6 +59,10 @@ function targetReady(m) {
     return buckets.every((b) => b.min !== '' && b.min !== null && b.min !== undefined && Number.isFinite(Number(b.min)))
 }
 
+// Mappings that cannot run on the current data source (ERPNext reports on ClickHouse).
+export const sourceIssue = (m, creds) =>
+    creds?.kind === 'clickhouse' && isReport(m) ? 'reads an ERPNext report, which is not available with ClickHouse' : ''
+
 export function mappingReady(m) {
     if (isCalc(m)) return !!(m.numerator && m.denominator && targetReady(m))
     if (isRowsReport(m)) return !!(m.report && m.deColumn && m.valueColumn)
@@ -71,6 +75,7 @@ export function mappingReady(m) {
     if ((agg === 'new' || agg === 'repeat') && !m.dateField) return false
     if (agg === 'beddays' && !m.startField) return false
     if (m.childDoctype && !(m.childFilters || '').trim()) return false
+    if (extendedIssue(m)) return false
     return true
 }
 
